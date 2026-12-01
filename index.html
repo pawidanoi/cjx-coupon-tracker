@@ -8,10 +8,11 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Prompt:wght@500;600;700;800;900&family=Sarabun:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Kanit:wght@500;600;700;800&family=Prompt:wght@400;500;600;700;800;900&family=Sarabun:wght@400;600&display=swap">
 <style>
   :root{
     /* CJX-inspired palette: sunny yellow/orange, brand red + blue, warm brown "sticker" outline */
@@ -279,6 +280,25 @@
     .mobile-nav button .ico{ font-size:18px; }
     .mobile-nav button.active{ color:var(--brand-red); }
   }
+
+  /* ---- คูปอง 100 บาท (สมุดแยกเล่ม) ---- */
+  .c100-panel{ border-left:8px solid var(--brand-red); }
+  .c100-days{ display:flex; flex-wrap:wrap; gap:6px; }
+  .c100-tools{ margin-top:2px; }
+  .c100-more{ border-top:2px dashed var(--line); padding-top:10px; }
+  .c100-more summary, .c100-set summary{ cursor:pointer; font-weight:800; font-size:13px; color:var(--ink-soft); margin-bottom:8px; }
+  .c100-set{ margin:10px 0; border-top:2px dashed var(--line); padding-top:10px; }
+  .c100-skins{ display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:10px; }
+  .c100-skin{ all:unset; cursor:pointer; display:flex; flex-direction:column; gap:5px; padding:6px; border:2.5px solid var(--line); border-radius:var(--radius-sm); background:var(--paper); box-sizing:border-box; }
+  .c100-skin[aria-pressed="true"]{ border-color:var(--ink); background:var(--brand-yellow-soft); box-shadow:var(--shadow); }
+  .c100-skin:focus-visible{ outline:3px solid var(--brand-blue); outline-offset:2px; }
+  .c100-skin-name{ font-size:12px; font-weight:800; text-align:center; color:var(--ink); }
+  .c100-mini{ position:relative; display:block; width:100%; aspect-ratio:1050/742; overflow:hidden; border-radius:8px; background:#fff; }
+  .c100-mini > .cv{ position:absolute; left:0; top:0; transform-origin:0 0; }
+  .c100-big{ border:2px solid var(--line); border-radius:12px; }
+  .cv{ width:1050px; height:742px; font-family:'Prompt',sans-serif; color:#2b2118; }
+  .cpn{ position:relative; width:1050px; height:742px; overflow:hidden; border-radius:34px; }
+  .cpn *{ box-sizing:border-box; }
 </style>
 </head>
 <body>
@@ -302,6 +322,7 @@ let state = {
   printOpts:{scope:'all', from:'', to:''},
   auth:null, authAdmin:false, authBusy:false, authError:'', authCode:'', authReady:false,
   appUsers:[], userFilter:{search:'', team:'', status:''}, usersBusy:false,
+  c100:{coupons:[], tx:[], ready:true, loaded:false, planId:null}, c100Import:null, c100Set:null, claim100Manual:false,
 };
 
 const PALETTE = ['#F4D35E','#F2A6B0','#A7C7E7','#B7E4C7','#F6B26B','#C9B6E4','#E8C1A0','#9FD8D8','#D8B4E2','#C8D96F'];
@@ -406,6 +427,615 @@ function mapTxRow(t){
   };
 }
 
+/* ============ CJ Voucher Studio kit (แบบคูปอง 5 แบบ + บาร์โค้ด Code128C) ============ */
+const V100 = (function(){
+'use strict';
+/* ---------- palette ---------- */
+const PAL={
+  green:{n:'เขียว',a:'#0f9d58',b2:'#f4c20d'},
+  orange:{n:'ส้ม',a:'#f26b1d',b2:'#ffb347'},
+  red:{n:'แดง',a:'#d7263d',b2:'#ff8a5b'},
+  blue:{n:'น้ำเงิน',a:'#2a4fd6',b2:'#35c2f0'},
+  purple:{n:'ม่วง',a:'#7b3fe4',b2:'#ff6fb5'},
+  mono:{n:'ขาวดำ',a:'#1c1c1c',b2:'#8c8c8c',sw:'linear-gradient(135deg,#1c1c1c 50%,#ffffff 50%)'},
+  mono2:{n:'ขาวดำ ประหยัดหมึก',a:'#6b6b6b',b2:'#c4c4c4',sw:'linear-gradient(135deg,#6b6b6b 50%,#ffffff 50%)'}
+};
+function h2r(h){const n=parseInt(h.slice(1),16);return [n>>16,(n>>8)&255,n&255];}
+function mix(h1,h2,t){const a=h2r(h1),b=h2r(h2);return '#'+a.map((v,i)=>Math.round(v+(b[i]-v)*t).toString(16).padStart(2,'0')).join('');}
+function colors(k){const p=PAL[k];return {a:p.a,b2:p.b2,ad:mix(p.a,'#000000',.38),ak:mix(p.a,'#000000',.7),al:mix(p.a,'#ffffff',.9),am:mix(p.a,'#ffffff',.55),l2:mix(p.a,'#ffffff',.2)};}
+
+/* ---------- helpers ---------- */
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+const abs=(l,t,w,h,css,inner)=>`<div style="position:absolute;left:${l}px;top:${t}px;${w!=null?`width:${w}px;`:''}${h!=null?`height:${h}px;`:''}${css||''}">${inner||''}</div>`;
+const rot=(cx,cy,w,h,deg,css,inner)=>`<div style="position:absolute;left:${cx-w/2}px;top:${cy-h/2}px;width:${w}px;height:${h}px;transform:rotate(${deg}deg);display:flex;align-items:center;justify-content:center;${css||''}">${inner}</div>`;
+const notch=(l,t,s,bg)=>`<i style="position:absolute;left:${l}px;top:${t}px;width:${s||28}px;height:${s||28}px;border-radius:50%;background:${bg||'var(--page)'}"></i>`;
+const pick=(s,a,b,c)=>s.length<=3?a:(s.length<=5?b:c);
+const INK='#2b2118';
+function badge(d,h,fg,bg){
+  if(d.logo) return `<img src="${d.logo}" alt="" style="height:${h}px;max-width:${h*3}px;display:block;object-fit:contain">`;
+  return `<div style="display:flex;align-items:center;justify-content:center;height:${h}px;min-width:${h}px;padding:0 ${Math.round(h*.35)}px;border-radius:${Math.round(h*.3)}px;background:${bg};color:${fg};font:800 ${Math.round(h*.6)}px/1 Kanit,Prompt,sans-serif">${esc(d.brand)}</div>`;
+}
+const whoTxt=(d,col)=>d.name?`<span style="font:500 14px Prompt;color:${col}">ผู้รับ ${esc(d.name)}</span>`:'';
+const spark=(l,t,s,col)=>`<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;left:${l}px;top:${t}px" width="${s}" height="${s}" viewBox="-10 -10 20 20"><path d="M0-10Q0 0 10 0Q0 0 0 10Q0 0-10 0Q0 0 0-10Z" fill="${col}"/></svg>`;
+const dot=(l,t,s,col)=>`<i style="position:absolute;left:${l}px;top:${t}px;width:${s}px;height:${s}px;border-radius:50%;background:${col}"></i>`;
+
+/* ---------- Code128-B ---------- */
+const C128=["212222","222122","222221","121223","121322","131222","122213","122312","132212","221213","221312","231212","112232","122132","122231","113222","123122","123221","223211","221132","221231","213212","223112","312131","311222","321122","321221","312212","322112","322211","212123","212321","232121","111323","131123","131321","112313","132113","132311","211313","231113","231311","112133","112331","132131","113123","113321","133121","313121","211331","231131","213113","213311","213131","311123","311321","331121","312113","312311","332111","314111","221411","431111","111224","111422","121124","121421","141122","141221","112214","112412","122114","122411","142112","142211","241211","221114","413111","241112","134111","111242","121142","121241","114212","124112","124211","411212","421112","421211","212141","214121","412121","111143","111341","131141","114113","114311","411113","411311","113141","114131","311141","411131","211412","211214","211232","2331112"];
+function bars(text){
+  const s=String(text).replace(/[^\x20-\x7e]/g,'?');
+  const vals=[];let sum;
+  if(/^\d+$/.test(s)&&s.length%2===0){
+    /* Code128-C: เลขล้วนจับคู่ 2 หลักต่อ 1 สัญลักษณ์ แถบหนาขึ้นเท่าเดิมในพื้นที่เท่าเดิม สแกนง่ายกว่า */
+    vals.push(105);sum=105;
+    for(let i=0;i<s.length;i+=2){const v=+s.slice(i,i+2);vals.push(v);sum+=v*(i/2+1);}
+  }else{
+    vals.push(104);sum=104;
+    for(let i=0;i<s.length;i++){const v=s.charCodeAt(i)-32;vals.push(v);sum+=v*(i+1);}
+  }
+  vals.push(sum%103);vals.push(106);
+  let x=10;const out=[];
+  vals.forEach(v=>{const p=C128[v];for(let i=0;i<p.length;i++){const w=+p[i];if(i%2===0)out.push([x,w]);x+=w;}});
+  return {rects:out,width:x+10};
+}
+function barcode(text,color,w,h){
+  const b=bars(text);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${b.width} 10" preserveAspectRatio="none" shape-rendering="crispEdges">${b.rects.map(r=>`<rect x="${r[0]}" y="0" width="${r[1]}" height="10" fill="${color}"/>`).join('')}</svg>`;
+}
+
+/* ---------- illustration kit (all original, flat style) ---------- */
+const pts=(n,ro,ri,rot0)=>{const p=[];for(let i=0;i<n*2;i++){const r=i%2?ri:ro,a=Math.PI*i/n+rot0;p.push((r*Math.cos(a)).toFixed(1)+','+(r*Math.sin(a)).toFixed(1));}return p.join(' ');};
+const face=(cx,cy,s,k)=>{k=k||INK;return `<ellipse cx="${cx-s*.22}" cy="${cy}" rx="${s*.06}" ry="${s*.085}" fill="${k}"/><ellipse cx="${cx+s*.22}" cy="${cy}" rx="${s*.06}" ry="${s*.085}" fill="${k}"/><circle cx="${cx-s*.36}" cy="${cy+s*.12}" r="${s*.08}" fill="#ff8fa3" opacity=".85"/><circle cx="${cx+s*.36}" cy="${cy+s*.12}" r="${s*.08}" fill="#ff8fa3" opacity=".85"/><path d="M${cx-s*.1} ${cy+s*.1}Q${cx} ${cy+s*.22} ${cx+s*.1} ${cy+s*.1}" fill="none" stroke="${k}" stroke-width="${Math.max(2,s*.045)}" stroke-linecap="round"/>`;};
+const berry=(cx,cy,s)=>`<g transform="translate(${cx} ${cy}) scale(${s/30})"><path d="M0 -18C26 -28 32 4 0 32C-32 4 -26 -28 0 -18Z" fill="#ff3b5c"/><polygon transform="translate(0 -19)" points="${pts(5,13,5,-Math.PI/2)}" fill="#2e9a5f"/><ellipse cx="-9" cy="-2" rx="1.8" ry="2.6" fill="#ffe3a0"/><ellipse cx="8" cy="-4" rx="1.8" ry="2.6" fill="#ffe3a0"/><ellipse cx="0" cy="8" rx="1.8" ry="2.6" fill="#ffe3a0"/><ellipse cx="-6" cy="16" rx="1.8" ry="2.6" fill="#ffe3a0"/><ellipse cx="8" cy="14" rx="1.8" ry="2.6" fill="#ffe3a0"/></g>`;
+const zig=()=>{let top='M0 6';for(let i=1;i<=13;i++)top+=` L${i*10} ${i%2?0:6}`;let b=' L130 244';for(let i=13;i>=0;i--)b+=` L${i*10} ${i%2?250:244}`;return top+b+'Z';};
+
+const ILL={
+ burst:{vb:[200,200],draw:()=>`<g transform="translate(100 100)"><polygon points="${pts(14,98,76,-Math.PI/2)}" fill="#ffd23f"/><polygon points="${pts(14,88,66,-Math.PI/2)}" fill="#ffe27a"/></g>`},
+ orange:{vb:[100,100],draw:()=>{let s='';for(let i=0;i<8;i++){const a=i*Math.PI/4;s+=`<line x1="50" y1="50" x2="${(50+40*Math.cos(a)).toFixed(1)}" y2="${(50+40*Math.sin(a)).toFixed(1)}" stroke="#fff1cf" stroke-width="3.5"/>`;}return `<circle cx="50" cy="50" r="48" fill="#ff9a1f"/><circle cx="50" cy="50" r="43" fill="#fff1cf"/><circle cx="50" cy="50" r="39" fill="#ffb02e"/>${s}<circle cx="50" cy="50" r="5" fill="#fff1cf"/>`;}},
+ kiwi:{vb:[100,100],draw:()=>{let s='';for(let i=0;i<18;i++){const a=i*Math.PI/9,r=i%2?22:27,x=50+r*Math.cos(a),y=50+r*Math.sin(a);s+=`<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="1.8" ry="3.2" transform="rotate(${(a*180/Math.PI+90).toFixed(0)} ${x.toFixed(1)} ${y.toFixed(1)})" fill="#23301a"/>`;}return `<circle cx="50" cy="50" r="48" fill="#8a6a35"/><circle cx="50" cy="50" r="44" fill="#78c043"/><circle cx="50" cy="50" r="31" fill="#a2dc58"/><circle cx="50" cy="50" r="11" fill="#f4f8c8"/>${s}`;}},
+ tomato:{vb:[100,100],draw:()=>{let s='';for(let i=0;i<5;i++){const a=i*Math.PI*2/5-Math.PI/2,x=50+24*Math.cos(a),y=50+24*Math.sin(a);s+=`<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="11" ry="15" transform="rotate(${(a*180/Math.PI+90).toFixed(0)} ${x.toFixed(1)} ${y.toFixed(1)})" fill="#ff8f84"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.4" fill="#ffe27a"/><circle cx="${(x+4).toFixed(1)}" cy="${(y+5).toFixed(1)}" r="2.2" fill="#ffe27a"/>`;}return `<circle cx="50" cy="50" r="48" fill="#e5383b"/><circle cx="50" cy="50" r="43" fill="#ff6b6b"/>${s}<circle cx="50" cy="50" r="9" fill="#ffd6cf"/>`;}},
+ star:{vb:[100,100],draw:()=>`<g transform="translate(50 52)"><polygon points="${pts(5,50,27,-Math.PI/2)}" fill="#a6dd4f" stroke="#a6dd4f" stroke-width="8" stroke-linejoin="round"/><polygon points="${pts(5,38,20,-Math.PI/2)}" fill="#d6f385" stroke="#d6f385" stroke-width="4" stroke-linejoin="round"/></g>`},
+ basketTop:{vb:[260,180],draw:()=>{let h='';for(let r=0;r<5;r++)for(let i=0;i<12;i++)h+=`<rect x="${36+i*16.5}" y="${40+r*24}" width="10" height="15" rx="5" fill="#fff3c4"/>`;return `<rect x="0" y="62" width="16" height="48" rx="8" fill="#e7a50b"/><rect x="244" y="62" width="16" height="48" rx="8" fill="#e7a50b"/><rect x="6" y="10" width="248" height="164" rx="24" fill="#ffc72c"/><rect x="22" y="26" width="216" height="132" rx="14" fill="#ffd84d"/>${h}<rect x="6" y="10" width="248" height="164" rx="24" fill="none" stroke="#ffe48a" stroke-width="3"/>`;}},
+ basketSide:{vb:[250,200],draw:()=>{let sl='';for(let r=0;r<2;r++)for(let i=0;i<9;i++)sl+=`<rect x="${46+i*19}" y="${108+r*40}" width="10" height="28" rx="5" fill="#e59b00"/>`;return `<path d="M20 82C-6 40 8 4 42 6" fill="none" stroke="#ffb300" stroke-width="9" stroke-linecap="round"/><path d="M230 82C256 40 242 4 208 6" fill="none" stroke="#ffb300" stroke-width="9" stroke-linecap="round"/>
+<rect x="122" y="6" width="30" height="86" rx="9" fill="#ff7a1a"/><rect x="128" y="0" width="18" height="12" rx="3" fill="#fff"/>
+<rect x="156" y="30" width="46" height="62" rx="6" fill="#ffffff"/><rect x="156" y="30" width="46" height="20" rx="4" fill="#4aa3ff"/>
+<ellipse cx="84" cy="52" rx="34" ry="40" fill="#58c27d"/><ellipse cx="70" cy="46" rx="20" ry="30" fill="#3fa862"/><ellipse cx="100" cy="50" rx="18" ry="32" fill="#7bd99a"/>
+<rect x="26" y="34" width="26" height="62" rx="13" fill="#f0b45a" transform="rotate(-24 39 65)"/>
+<path d="M16 84H234L214 188Q212 198 202 198H48Q38 198 36 188Z" fill="#ffc72c"/><rect x="6" y="76" width="238" height="18" rx="9" fill="#ffb300"/>${sl}`;}},
+ netBag:{vb:[200,240],draw:()=>{let m='';for(let k=-260;k<300;k+=28){m+=`<path d="M${k} 60L${k+240} 300" stroke="#e63946" stroke-width="3.5"/><path d="M${k+240} 60L${k} 300" stroke="#e63946" stroke-width="3.5"/>`;}return `<defs><clipPath id="nbc"><path d="M30 70H170C192 130 190 200 152 228H48C10 200 8 130 30 70Z"/></clipPath></defs>
+<path d="M62 74C40 -6 160 -6 138 74" fill="none" stroke="#e63946" stroke-width="7" stroke-linecap="round"/>
+<g clip-path="url(#nbc)"><rect x="0" y="60" width="200" height="180" fill="#fff" fill-opacity=".35"/>
+<circle cx="66" cy="112" r="32" fill="#ff9a1f"/><circle cx="134" cy="108" r="32" fill="#ffb02e"/><circle cx="100" cy="160" r="34" fill="#ff8a1f"/><circle cx="56" cy="186" r="28" fill="#ffa62b"/><circle cx="146" cy="182" r="28" fill="#ff9a1f"/>
+<path d="M92 80C96 56 120 48 136 52C130 72 112 84 92 80Z" fill="#3fbf6f"/>${m}</g>
+<rect x="24" y="64" width="152" height="12" rx="6" fill="#e63946"/>`;}},
+ paperBag:{vb:[180,240],draw:()=>`<path d="M50 80C34 44 40 12 60 4C78 24 72 58 50 80Z" fill="#3fbf6f"/><path d="M82 80C78 40 96 14 118 8C124 36 108 66 82 80Z" fill="#2e9a5f"/>
+<path d="M120 80L142 18L154 26Z" fill="#ff8a1f"/><path d="M141 18L136 4M144 18L150 2M149 22L160 12" stroke="#3fbf6f" stroke-width="4" stroke-linecap="round"/>
+<rect x="100" y="30" width="22" height="64" rx="11" fill="#f0b45a" transform="rotate(14 111 62)"/>
+<path d="M16 80H164L174 234H6Z" fill="#dcab70"/><path d="M164 80L174 234H146L150 80Z" fill="#c8945a"/><rect x="16" y="80" width="148" height="12" fill="#c8945a"/>
+<circle cx="88" cy="158" r="38" fill="#fff6e5"/>${face(88,152,76)}<path d="M80 128Q88 118 96 128" fill="none" stroke="#ff5d73" stroke-width="5" stroke-linecap="round"/>`},
+ plastic:{vb:[160,220],draw:()=>`<path d="M52 66C44 18 78 2 80 2C82 2 116 18 108 66" fill="none" stroke="#b9d3e3" stroke-width="5" stroke-linecap="round"/>
+<circle cx="60" cy="124" r="26" fill="#ff5d5d"/><rect x="92" y="88" width="26" height="82" rx="10" fill="#58c27d"/><path d="M40 94C44 70 66 62 82 68C76 86 60 98 40 94Z" fill="#3fbf6f"/><ellipse cx="82" cy="176" rx="36" ry="22" fill="#ffc72c"/><rect x="112" y="116" width="24" height="60" rx="8" fill="#4aa3ff"/>
+<path d="M26 64H134C152 122 154 182 132 214H28C6 182 8 122 26 64Z" fill="#ffffff" fill-opacity=".55" stroke="#b9d3e3" stroke-width="3"/>
+<path d="M40 84C30 122 30 162 40 192" stroke="#ffffff" stroke-width="5" opacity=".9" fill="none" stroke-linecap="round"/>`},
+ receipt:{vb:[130,250],draw:()=>{const b=bars('CJ300');let rows='';for(let i=0;i<8;i++){rows+=`<rect x="14" y="${58+i*16}" width="${38+((i*17)%34)}" height="5" rx="2.5" fill="#9a9a9a"/><rect x="94" y="${58+i*16}" width="22" height="5" rx="2.5" fill="#9a9a9a"/>`;}
+  return `<path d="${zig()}" fill="#ffffff" stroke="#dcdcdc" stroke-width="2"/><rect x="30" y="20" width="70" height="9" rx="4.5" fill="#3b3b3b"/><rect x="42" y="35" width="46" height="5" rx="2.5" fill="#bbbbbb"/>${rows}<path d="M14 190H116" stroke="#bbbbbb" stroke-width="2" stroke-dasharray="4 4"/><rect x="14" y="198" width="48" height="8" rx="3" fill="#e63946"/><rect x="88" y="198" width="28" height="8" rx="3" fill="#e63946"/><g transform="translate(15 214) scale(${(100/b.width).toFixed(3)} 2.2)">${b.rects.map(r=>`<rect x="${r[0]}" y="0" width="${r[1]}" height="10" fill="#2b2b2b"/>`).join('')}</g>`;}},
+ soda:{vb:[70,200],draw:(c)=>`<path d="M26 8H44V22C44 36 62 40 62 66V186Q62 198 50 198H20Q8 198 8 186V66C8 40 26 36 26 22Z" fill="#b8f0a0"/><rect x="24" y="0" width="22" height="12" rx="4" fill="#3a86ff"/>
+<rect x="8" y="88" width="54" height="72" fill="#fff"/><rect x="8" y="88" width="54" height="14" fill="${c.a}"/><rect x="8" y="148" width="54" height="12" fill="${c.a}"/>${face(35,124,50)}
+<rect x="14" y="62" width="5" height="110" rx="2.5" fill="#fff" opacity=".6"/><circle cx="35" cy="48" r="5" fill="#fff" opacity=".8"/>`},
+ pouch:{vb:[140,200],draw:()=>{let r='';for(let i=0;i<13;i++)r+=`<rect x="${14+i*9}" y="36" width="2.5" height="12" fill="#3a86ff"/>`;return `<rect x="98" y="0" width="10" height="46" rx="5" fill="#ffc72c" transform="rotate(14 103 23)"/><path d="M12 34Q70 24 128 34L134 176Q134 190 120 190H20Q6 190 6 176Z" fill="#3a86ff"/><rect x="12" y="34" width="116" height="16" fill="#7db2ff"/>${r}<rect x="6" y="172" width="128" height="14" rx="4" fill="#7db2ff"/>
+<circle cx="70" cy="112" r="38" fill="#e63946"/><path d="M70 76Q74 62 92 62Q90 78 70 76Z" fill="#3fbf6f"/><path d="M46 100Q50 86 62 82" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" opacity=".8"/>${face(70,116,64,'#fff')}`;}},
+ snack:{vb:[150,200],draw:()=>{let r='';for(let i=0;i<14;i++)r+=`<rect x="${16+i*8.5}" y="12" width="2.5" height="20" fill="#ff5d93"/>`;return `<path d="M16 24H134L128 180H22Z" fill="#ff8fb3"/><rect x="10" y="10" width="130" height="24" rx="5" fill="#ff6f9f"/>${r}<rect x="14" y="166" width="122" height="20" rx="5" fill="#ff6f9f"/>
+<rect x="28" y="60" width="94" height="98" rx="18" fill="#fff6f9"/>${berry(58,100,26)}${berry(96,92,22)}${face(75,132,40)}${spark(28,40,14,'#fff')}`;}},
+ cart:{vb:[300,240],draw:()=>{let g='';for(let i=1;i<9;i++)g+=`<path d="M${52+i*29} 44L${74+i*24} 156" stroke="#2f3550" stroke-width="3.5"/>`;return `<rect x="96" y="92" width="62" height="68" rx="4" fill="#ff7a45"/><rect x="108" y="92" width="14" height="68" fill="#e8622d"/><rect x="164" y="64" width="52" height="96" rx="6" fill="#ff6f91"/><path d="M178 64C178 40 202 40 202 64" fill="none" stroke="#ff6f91" stroke-width="5"/><rect x="224" y="52" width="54" height="108" rx="6" fill="#2ec4b6"/><path d="M238 52C238 26 264 26 264 52" fill="none" stroke="#2ec4b6" stroke-width="5"/>
+<circle cx="130" cy="78" r="16" fill="#e63946"/><circle cx="154" cy="84" r="14" fill="#ffc72c"/>
+<path d="M50 40H290L262 158H78Z" fill="none" stroke="#2f3550" stroke-width="6" stroke-linejoin="round"/>${g}<path d="M52 100H280" stroke="#2f3550" stroke-width="3.5"/>
+<path d="M6 14H38L82 166" fill="none" stroke="#2f3550" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/><path d="M82 166L98 200H262" fill="none" stroke="#2f3550" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="116" cy="218" r="17" fill="#2f3550"/><circle cx="116" cy="218" r="7" fill="#d9dce8"/><circle cx="246" cy="218" r="17" fill="#2f3550"/><circle cx="246" cy="218" r="7" fill="#d9dce8"/>`;}},
+ phone:{vb:[170,260],draw:(c)=>{let st='';for(let i=0;i<5;i++)st+=`<rect x="${42+i*17.2}" y="64" width="17.2" height="30" fill="${i%2?'#fff':c.b2}"/>`;let sc='';for(let i=0;i<5;i++)sc+=`<circle cx="${50.6+i*17.2}" cy="94" r="8.6" fill="${i%2?'#fff':c.b2}"/>`;
+  return `<rect x="30" y="14" width="110" height="232" rx="22" fill="#20305a"/><rect x="40" y="28" width="90" height="204" rx="12" fill="#fff6e8"/>${st}${sc}
+<path d="M62 134H70L78 160H110L116 140H72" fill="none" stroke="${c.a}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="86" cy="172" r="5" fill="${c.a}"/><circle cx="106" cy="172" r="5" fill="${c.a}"/>
+<rect x="54" y="190" width="62" height="20" rx="10" fill="${c.a}"/><rect x="64" y="198" width="42" height="5" rx="2.5" fill="#fff"/><rect x="72" y="18" width="26" height="5" rx="2.5" fill="#fff6e8" opacity=".5"/>`;}},
+ bags:{vb:[160,150],draw:(c)=>`<rect x="70" y="60" width="78" height="86" rx="6" fill="#ff8a3d"/><rect x="70" y="60" width="78" height="14" fill="#e8722a"/><path d="M82 64H136" stroke="#fff6e8" stroke-width="4"/>
+<rect x="10" y="40" width="66" height="104" rx="8" fill="${c.a}"/><path d="M26 40C26 8 60 8 60 40" fill="none" stroke="${c.a}" stroke-width="6"/><rect x="22" y="76" width="42" height="22" rx="6" fill="#fff" opacity=".85"/>
+<rect x="46" y="70" width="52" height="76" rx="8" fill="#20305a"/><path d="M58 70C58 44 86 44 86 70" fill="none" stroke="#20305a" stroke-width="5"/><circle cx="72" cy="108" r="11" fill="${c.b2}"/>`}
+};
+const it=(name,l,t,w,deg,c)=>{const o=ILL[name],h=Math.round(w*o.vb[1]/o.vb[0]);return `<div style="position:absolute;left:${l}px;top:${t}px;width:${w}px;height:${h}px;${deg?`transform:rotate(${deg}deg);`:''}"><svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${o.vb[0]} ${o.vb[1]}">${o.draw(c)}</svg></div>`;};
+const gingham=(w,h,col)=>{const id='g'+col.slice(1);return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><defs><pattern id="${id}" width="28" height="28" patternUnits="userSpaceOnUse"><rect width="28" height="28" fill="#fff"/><rect width="14" height="28" fill="${col}" fill-opacity=".5"/><rect width="28" height="14" fill="${col}" fill-opacity=".5"/></pattern></defs><rect width="${w}" height="${h}" fill="url(#${id})"/></svg>`;};
+const ginghamAt=(l,t,w,h,deg,col)=>abs(l,t,w,h,deg?`transform:rotate(${deg}deg)`:'',gingham(w,h,col));
+const sticker=(d,l,t,s,deg,col)=>abs(l,t,s,s,`transform:rotate(${deg}deg);background:#fff;border-radius:50%;border:3px dashed ${col};display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:${col}`,`<div style="font:600 ${Math.round(s*.13)}px/1 Prompt,sans-serif">ราคาพิเศษ</div><div style="font:800 ${Math.round(s*.3)}px/1.05 Kanit,Prompt,sans-serif">${d.amt}.-</div>`);
+const tagLabel=(l,t,txt,deg,bg,fg,fs)=>abs(l,t,null,null,`transform:rotate(${deg}deg);background:${bg};color:${fg};font:800 ${fs}px/1 Kanit,Prompt,sans-serif;padding:${Math.round(fs*.45)}px ${Math.round(fs*.7)}px ${Math.round(fs*.45)}px ${Math.round(fs*1.5)}px;border-radius:${Math.round(fs*.3)}px ${Math.round(fs*.7)}px ${Math.round(fs*.7)}px ${Math.round(fs*.3)}px;white-space:nowrap`,`<i style="position:absolute;left:${Math.round(fs*.5)}px;top:50%;margin-top:${Math.round(-fs*.2)}px;width:${Math.round(fs*.4)}px;height:${Math.round(fs*.4)}px;border-radius:50%;background:#fff"></i>${txt}`);
+const outl=(txt,font,col,ol,t)=>{const o=[];for(let a=0;a<8;a++){const dx=Math.round(Math.cos(a*Math.PI/4)*t),dy=Math.round(Math.sin(a*Math.PI/4)*t);o.push(`<span style="position:absolute;left:${dx}px;top:${dy}px;color:${ol};white-space:nowrap">${txt}</span>`);}return `<div style="position:relative;display:inline-block;font:${font};white-space:nowrap;color:${col}">${o.join('')}<span style="position:relative">${txt}</span></div>`;};
+
+/* ---------- วันที่ ---------- */
+const SM=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+const shortDate=iso=>{const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||'');return m?`${+m[3]} ${SM[+m[2]-1]} ${+m[1]+543}`:''};
+const bkkToday=()=>new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'});
+function parseDate(v){
+  if(v==null||v==='')return '';
+  const pad=n=>String(n).padStart(2,'0');
+  if(v instanceof Date&&!isNaN(v)){const d=new Date(v.getTime()+43200000);return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`}
+  if(typeof v==='number'&&v>20000){const d=new Date(Math.round((v-25569)*86400000));return `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`}
+  const s=String(v).trim();let m;
+  if((m=/^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s))){let y=+m[1];if(y>2400)y-=543;return `${y}-${pad(+m[2])}-${pad(+m[3])}`}
+  if((m=/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})/.exec(s))){let y=+m[3];if(y>2400)y-=543;return `${y}-${pad(+m[2])}-${pad(+m[1])}`}
+  return '';
+}
+function parseTime(v){
+  if(v==null||v==='')return '';
+  const pad=n=>String(n).padStart(2,'0');
+  if(v instanceof Date&&!isNaN(v))return pad(v.getHours())+':'+pad(v.getMinutes());
+  if(typeof v==='number'&&v>=0&&v<1){const m=Math.round(v*1440);return pad(Math.floor(m/60)%24)+':'+pad(m%60)}
+  const m=/(\d{1,2})[:.](\d{2})/.exec(String(v));return m?pad(+m[1])+':'+m[2]:'';
+}
+
+/* ---------- แบบคูปอง ---------- */
+const sh=c=>({a:c.a,b2:c.b2,ad:mix(c.a,'#000000',.32),am:mix(c.a,'#ffffff',.55),al:mix(c.a,'#ffffff',.88),l2:mix(c.a,'#ffffff',.25)});
+const SKINS=[
+ {id:'market',name:'ตลาดผ้าตาราง',a:'#0f9d58',b2:'#f4c20d',panel:'#fffaf0',tag:['ลดจัดเต็ม','#ff5d4d','#ffffff'],
+  frame:c=>abs(0,0,1050,742,'',gingham(1050,742,c.a)),
+  art:c=>`${it('orange',20,10,70,0,c)}${it('kiwi',262,6,62,0,c)}${it('netBag',138,40,170,6,c)}${it('plastic',222,120,130,6,c)}${it('paperBag',4,96,180,-3,c)}${spark(196,6,20,'#ffc72c')}${spark(318,316,16,c.a)}${dot(300,12,12,'#ff7a95')}`,
+  st:[10,296]},
+ {id:'basket',name:'ตะกร้าส้มสดใส',a:'#f26b1d',b2:'#ffb347',panel:'#fff6e8',tag:['พิเศษ','#0f9d58','#ffffff'],
+  frame:c=>abs(0,0,1050,742,`background:linear-gradient(135deg,${c.l2} 0%,${c.a} 50%,${c.ad} 100%)`,'<i style="position:absolute;left:-80px;top:-120px;width:340px;height:340px;border-radius:50%;background:rgba(255,255,255,.14)"></i><i style="position:absolute;left:820px;top:520px;width:320px;height:320px;border-radius:50%;background:rgba(255,255,255,.1)"></i>'),
+  art:c=>`${it('burst',0,16,336,0,c)}${it('paperBag',40,24,150,-4,c)}${it('plastic',172,44,120,7,c)}${it('orange',212,26,54,0,c)}${it('basketSide',6,176,282,-2,c)}${it('snack',220,182,104,11,c)}${spark(6,30,20,'#ffc72c')}${spark(316,150,16,c.a)}${dot(300,360,12,'#ff7a95')}`,
+  st:[240,8]},
+ {id:'pastel',name:'พาสเทลคิวท์',a:'#e0457b',b2:'#ff9bc0',panel:'#fff7fb',tag:['พิเศษ','#ffc72c','#2b2118'],
+  frame:c=>{let d='';for(let r=0;r<18;r++)for(let q=0;q<18;q++)d+=`<circle cx="${q*64+(r%2?32:0)}" cy="${r*44}" r="6" fill="#ffffff" fill-opacity=".6"/>`;return abs(0,0,1050,742,`background:linear-gradient(135deg,${mix(c.a,'#ffffff',.8)} 0%,${mix(c.a,'#ffffff',.55)} 100%)`,`<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="742">${d}</svg>`)},
+  art:c=>`${it('burst',14,46,316,0,c)}${it('snack',0,52,160,-8,c)}${it('pouch',156,134,124,6,c)}${it('soda',272,84,66,10,c)}${it('star',8,2,60,0,c)}${it('orange',66,306,70,0,c)}${it('kiwi',236,312,62,0,c)}${spark(300,20,18,c.a)}${spark(150,24,16,'#ffc72c')}${dot(14,360,12,'#ff7a95')}`,
+  st:[224,4],outline:true},
+ {id:'pop',name:'ซูเปอร์ป๊อป',a:'#0f9d58',b2:'#f4c20d',panel:'#fff8e8',tag:['พิเศษ','#ffc72c','#2b2118'],
+  frame:c=>abs(0,0,1050,742,`background:${c.a}`),
+  art:c=>`${ginghamAt(10,70,250,262,-6,c.a)}${it('burst',28,106,300,0,c)}${it('receipt',146,10,116,5,c)}${it('netBag',226,0,128,6,c)}${it('soda',4,36,62,-12,c)}${it('basketTop',58,206,250,0,c)}${it('tomato',84,222,66,0,c)}${it('kiwi',146,212,62,0,c)}${it('orange',106,272,74,0,c)}${it('star',212,242,70,0,c)}${spark(110,30,18,'#ffc72c')}${spark(322,190,16,c.a)}`,
+  st:[0,300]},
+ {id:'retro',name:'เรโทรรถเข็น',a:'#0f9d58',b2:'#ffc72c',panel:'#fdf4e6',tag:['ลดจัดเต็ม','#ff5d4d','#ffffff'],frameCol:'#1f3a63',
+  frame:()=>abs(0,0,1050,742,'background:#1f3a63'),
+  art:c=>`${ginghamAt(0,356,340,44,0,c.a)}${it('receipt',150,4,104,-8,c)}${it('cart',0,130,330,0,c)}${it('soda',262,62,58,10,c)}${it('orange',40,40,64,0,c)}${spark(120,20,20,c.a)}${spark(300,24,16,'#ffc72c')}${dot(20,110,12,'#ff7a95')}`,
+  st:[226,250]}
+];
+const BC={x:775,y:226,w:200,h:112};               /* กล่องบาร์โค้ดในคูปอง (px) */
+const STUB_CX=875;
+
+function coupon(d,sk,opts){
+  opts=opts||{};
+  const c=sh(sk),bg=opts.bgOnly;
+  const L=d.lines.slice(0,2);
+  const sz=d.amt.length<=3?136:d.amt.length<=5?104:80;
+  const amt=sk.outline
+    ?`<div style="display:flex;align-items:baseline;gap:10px">${outl(d.amt,`800 ${sz}px/1 Kanit,Prompt,sans-serif`,c.a,'#ffffff',6)}${outl('บาท','800 44px/1 Kanit,Prompt,sans-serif',c.ad,'#ffffff',3)}</div>`
+    :`<div style="display:flex;align-items:baseline;gap:10px;white-space:nowrap"><span style="font:800 ${sz}px/1 Kanit,Prompt,sans-serif;color:${c.a};letter-spacing:-2px">${d.amt}</span><span style="font:700 44px Kanit,Prompt,sans-serif;color:${INK}">บาท</span></div>`;
+  const col=arr=>arr.map(t=>`<div style="display:flex;gap:7px;margin-bottom:3px"><span style="color:${c.a};font-weight:700;flex:none">•</span><span>${esc(t)}</span></div>`).join('');
+  const half=Math.ceil(d.terms.length/2);
+  const tcss='position:absolute;top:534px;width:332px;height:170px;overflow:hidden;font:400 12.5px/1.42 Prompt,sans-serif;color:#4a4238';
+  return `<div class="cpn" style="background:${sk.frameCol||c.a}">
+${sk.frame(c)}
+${abs(22,22,1006,698,'background:'+sk.panel+';border-radius:24px')}
+${abs(742,40,0,662,'border-left:3px dashed '+c.am)}
+${notch(726,6,32,'#ffffff')}${notch(726,704,32,'#ffffff')}
+${abs(34,50,340,420,'',sk.art(c))}
+${sticker(d,34+sk.st[0],50+sk.st[1],100,-10,c.a)}
+${abs(384,58,330,44,'display:flex;align-items:center',badge(d,44,'#ffffff',c.a))}
+${tagLabel(566,66,sk.tag[0],6,sk.tag[1],sk.tag[2],22)}
+<div class="ft" data-min="38" style="position:absolute;left:384px;top:116px;width:350px;height:126px;font:800 58px/1.06 Kanit,Prompt,sans-serif;color:${INK};white-space:nowrap;overflow:hidden">${L.map(esc).join('<br>')}</div>
+${abs(380,240,346,150,'',amt)}
+<div class="ft" data-min="18" style="position:absolute;left:384px;top:394px;width:350px;height:36px;font:700 27px/1.3 Kanit,Prompt,sans-serif;color:${INK};white-space:nowrap;overflow:hidden">${d.storeName?'สาขา '+esc(d.storeName):'สาขา '+esc(d.store)}</div>
+<div class="ft" data-min="12" style="position:absolute;left:384px;top:430px;width:350px;height:24px;font:600 16px/1.45 Prompt,sans-serif;color:${c.ad};white-space:nowrap;overflow:hidden">${esc(d.store)}${d.prov?' · '+esc(d.prov):''}${d.member?' · เฉพาะสมาชิก':''}</div>
+<div class="ft" data-min="11" style="position:absolute;left:384px;top:456px;width:350px;height:24px;font:500 15px/1.5 Prompt,sans-serif;color:#5b5348;white-space:nowrap;overflow:hidden">ใช้ได้ ${esc(d.fromTxt)} – ${esc(d.toTxt)}</div>
+${abs(44,496,678,0,'border-top:2px dashed '+c.am)}
+${abs(44,506,500,24,'font:700 17px Kanit,Prompt,sans-serif;color:'+c.a+';white-space:nowrap','เงื่อนไขการใช้คูปองเงินสด')}
+<div class="tm" style="${tcss};left:44px">${col(d.terms.slice(0,half))}</div>
+<div class="tm" style="${tcss};left:390px">${col(d.terms.slice(half))}</div>
+${abs(758,40,234,662,'background:#ffffff;border-radius:20px')}
+${abs(758,64,234,null,'text-align:center;font:400 15px Prompt;color:#6c6c75','ใช้ได้ถึง')}
+${abs(758,86,234,null,'text-align:center;font:700 30px/1.2 Kanit,Prompt,sans-serif;color:'+c.ad+';white-space:nowrap',esc(d.toD))}
+${abs(758,126,234,null,'text-align:center;font:500 17px Prompt;color:#5b5348',esc(d.toT))}
+${d.member?abs(758,166,234,null,'display:flex;justify-content:center',`<span style="background:${c.al};color:${c.ad};font:600 14px Prompt;padding:4px 14px;border-radius:999px">เฉพาะสมาชิก</span>`):''}
+${bg?'':abs(BC.x,BC.y,BC.w,BC.h,'',barcode(d.code,INK,BC.w,BC.h))}
+${bg?'':abs(758,346,234,null,'text-align:center;font:600 17px Prompt;letter-spacing:1.6px;color:'+INK,esc(d.code))}
+${bg?'':abs(758,374,234,null,'text-align:center;font:500 14px Prompt;color:#6c6c75','No. '+esc(d.run))}
+${abs(790,416,170,0,'border-top:2px dashed '+c.am)}
+${abs(758,430,234,null,'text-align:center;font:400 15px Prompt;color:#6c6c75','มูลค่าคูปอง')}
+${abs(758,452,234,null,'text-align:center;font:800 50px/1.1 Kanit,Prompt,sans-serif;color:'+c.a+';white-space:nowrap',d.amt+' <span style="font-size:26px;color:'+INK+'">บาท</span>')}
+${it('orange',792,566,74,-8,c)}${it('kiwi',876,588,64,0,c)}${spark(950,566,18,'#ffc72c')}${spark(780,660,14,c.a)}
+</div>`;
+}
+/* ย่อตัวอักษรที่ล้นกล่อง */
+function fitAll(root){
+  root.querySelectorAll('.ft').forEach(el=>{
+    const base=el.dataset.base||(el.dataset.base=parseFloat(getComputedStyle(el).fontSize));let fs=+base;el.style.fontSize=fs+'px';const min=+el.dataset.min||10;
+    while((el.scrollWidth>el.clientWidth+1||el.scrollHeight>el.clientHeight+1)&&fs>min){fs-=1;el.style.fontSize=fs+'px';}
+  });
+  root.querySelectorAll('.tm').forEach(el=>{
+    let fs=12.5;el.style.fontSize=fs+'px';
+    while(el.scrollHeight>el.clientHeight+1&&fs>9){fs-=.25;el.style.fontSize=fs+'px';}
+  });
+}
+
+const TERMS='คูปองนี้ใช้ได้เฉพาะสำหรับซื้อสินค้าที่ร่วมรายการเท่านั้น\nกรุณาแสดงคูปองฉบับจริงต่อพนักงานก่อนชำระเงินทุกครั้ง\nคูปอง 1 ใบ ใช้ได้เพียง 1 ครั้ง และใช้ได้เฉพาะสาขาที่ระบุไว้บนคูปองเท่านั้น\nคูปองใช้ได้เฉพาะภายในระยะเวลาที่ระบุไว้บนคูปอง และไม่สามารถใช้ได้หลังวันหมดอายุไม่ว่ากรณีใด\nไม่สามารถใช้คูปองร่วมกับส่วนลดหรือโปรโมชั่นอื่นได้ เว้นแต่จะระบุไว้เป็นอย่างอื่น\nคูปองไม่สามารถแลกเปลี่ยน โอนสิทธิ์ หรือทอนเป็นเงินสดได้\nกรณีมูลค่าสินค้าสูงกว่ามูลค่าคูปอง ผู้ใช้สามารถชำระเงินส่วนต่างเพิ่มเติมได้\nกรณีมูลค่าสินค้าต่ำกว่ามูลค่าคูปอง จะไม่มีการคืนเงินส่วนต่างไม่ว่ากรณีใด\nคูปองที่สูญหาย ชำรุด หมดอายุ หรือถูกใช้ไปแล้ว จะไม่สามารถขอออกใหม่หรือขอทดแทนได้\nบริษัทขอสงวนสิทธิ์ในการเปลี่ยนแปลงเงื่อนไขการใช้คูปองโดยไม่ต้องแจ้งให้ทราบล่วงหน้า ตามความเหมาะสม';
+return {SKINS, coupon, fitAll, bars, BC, STUB_CX, parseDate, parseTime, shortDate, TERMS};
+})();
+
+/* ============ คูปอง 100 บาท · สมุดแยกเล่ม (ตารางแยก coupons100 / tx100) ============ */
+// 1 แผนงาน = 1 งานแฟร์ · แจกคูปอง 100 บาทตามจำนวนวันจัดงาน · ไฟล์ VC จาก nest 1 ไฟล์ = 1 วัน
+// เบอร์ #1.. เรียงตามวันที่ใช้ได้ (วันแรกก่อน) เบิกทีละใบเหมือนสมุด 20 บาท แต่เป็นอีกเล่มหนึ่ง
+const C100_HINT = 'ฐานข้อมูลยังไม่มีตารางคูปอง 100 บาท — แอดมินเปิด Supabase > SQL Editor แล้วรันไฟล์ supabase-coupon100.sql หนึ่งครั้ง';
+const C100_SET_KEY = 'cjx_c100_set';
+const C100_COLS = 'no, voucher, owner, destroyed, amount, valid_from, valid_to, valid_from_t, valid_to_t';
+
+function c100Settings(){
+  if(!state.c100Set){
+    const d = {skin:'market', title:'บัตรกำนัล\nส่วนลด', fromT:'11:00', toT:'23:59', member:true, terms:V100.TERMS, per:1};
+    try{ Object.assign(d, JSON.parse(localStorage.getItem(C100_SET_KEY)||'{}')); }catch(e){}
+    if(!V100.SKINS.some(k=>k.id===d.skin)) d.skin='market';
+    state.c100Set = Object.assign(d, {scope:'all', from:'', to:''});
+  }
+  return state.c100Set;
+}
+function c100Save(){ try{ const {skin,title,fromT,toT,member,terms,per}=state.c100Set; localStorage.setItem(C100_SET_KEY, JSON.stringify({skin,title,fromT,toT,member,terms,per})); }catch(e){} }
+
+async function loadC100(){
+  const plan = currentPlan(); if(!plan) return;
+  const c = state.c100; c.planId = plan.id;
+  const [a, b] = await Promise.all([
+    fetchPaged('coupons100', C100_COLS, plan.id, 'no', true),
+    fetchPaged('tx100', '*', plan.id, 'ts', false),
+  ]);
+  const err = a.error || b.error;
+  c.loaded = true;
+  if(err){
+    c.ready = !/coupons100|tx100|relation|does not exist|schema cache/i.test(err.message||'');
+    if(c.ready) console.error(err);
+    c.coupons = []; c.tx = []; return;
+  }
+  c.ready = true; c.coupons = a.data||[]; c.tx = (b.data||[]).map(mapTxRow);
+}
+async function reloadC100(){ await loadC100(); render(); }
+
+function c100Counts(){
+  const L = state.c100.coupons;
+  return {total:L.length, claimed:L.filter(x=>x.owner).length, free:L.filter(x=>!x.owner&&!x.destroyed).length};
+}
+function c100DayRows(){
+  const m = new Map();
+  state.c100.coupons.forEach(c=>{ const k=c.valid_to||c.valid_from||''; const r=m.get(k)||{k, n:0, claimed:0, from:Infinity, to:0}; r.n++; if(c.owner) r.claimed++; r.from=Math.min(r.from,c.no); r.to=Math.max(r.to,c.no); m.set(k,r); });
+  return [...m.values()].sort((a,b)=>String(a.k).localeCompare(String(b.k)));
+}
+function c100Owners(){
+  const by = {};
+  state.c100.coupons.forEach(c=>{ if(c.owner) (by[c.owner]=by[c.owner]||[]).push(c.no); });
+  return Object.keys(by).sort().map(o=>({owner:o, n:by[o].length, ranges:compressRanges(by[o])}));
+}
+
+function renderC100Panel(plan){
+  const c = state.c100;
+  const head = `<h3 class="vp-title">คูปอง 100 บาท <span class="chip chip-give">แจกตามวันงาน · สมุดแยกเล่ม</span></h3>`;
+  if(!c.loaded) return `<div class="panel c100-panel"><div class="vp-body">${head}<div class="vp-sub">กำลังโหลดสมุดคูปอง 100 บาท…</div></div></div>`;
+  if(!c.ready) return `<div class="panel c100-panel"><div class="vp-body">${head}<div class="vp-sub">ยังไม่เปิดใช้งานในฐานข้อมูล</div>${isAdmin() ? `<div class="schema-warn">${C100_HINT}</div>` : ''}</div></div>`;
+  const n = c100Counts(), days = c100DayRows(), owners = c100Owners();
+  const lastPrint = c.tx.filter(t=>t.actionType==='พิมพ์').sort((a,b)=>b.timestamp-a.timestamp)[0];
+  const planDays = c100PlanDays(plan);
+  const sub = n.total
+    ? `มีเลขจริง ${n.total} ใบ · ${days.length} วัน${planDays && planDays!==days.length ? ` <b style="color:var(--brand-red)">(งานนี้ ${planDays} วัน)</b>` : ''}`
+    : `ยังไม่มีเลขคูปอง 100 บาท${planDays ? ` · งานนี้ ${planDays} วัน ต้องอัปโหลดไฟล์ nest ${planDays} ไฟล์ (วันละ 1 ไฟล์)` : ''}`;
+  const dayChips = days.map(r=>`<span class="chip chip-type" title="เบอร์ #${r.from}–${r.to}">${escapeHtml(r.k ? fmtDateShort(r.k) : 'ไม่ระบุวัน')} · ${r.n} ใบ${r.claimed?` · เบิก ${r.claimed}`:''}</span>`).join('');
+  return `
+  <div class="panel c100-panel">
+    <div class="vp-body">
+      <div>${head}<div class="vp-sub">${sub}</div></div>
+      <div class="vp-stats">
+        <div class="vp-stat claim"><b>${n.claimed}</b><span>เบิกแล้ว</span></div>
+        <div class="vp-stat give"><b>${n.free}</b><span>เหลือให้เบิก</span></div>
+        <div class="vp-stat"><b>${n.total}</b><span>ทั้งหมด</span></div>
+        ${lastPrint ? `<div class="vp-stat"><b style="font-size:15px;">${escapeHtml(fmtDate(lastPrint.timestamp))}</b><span>พิมพ์ล่าสุด ${lastPrint.count||''} ใบ</span></div>` : ''}
+      </div>
+      ${dayChips ? `<div class="c100-days">${dayChips}</div>` : ''}
+      <div class="toolbar c100-tools">
+        <button class="btn btn-claim" data-act="claimC100" ${!plan.team||!n.free?'disabled':''}>เบิกคูปอง 100 บาท</button>
+        <button class="btn btn-print" data-act="printC100" ${!n.total?'disabled':''}>พิมพ์คูปอง 100 บาท</button>
+        ${isAdmin() ? `<button class="btn btn-ghost" data-act="uploadC100">อัปโหลดเลข 100 บาท</button>${n.total ? `<button class="btn btn-destroy" data-act="removeC100">ถอนเลข 100 บาท (${n.total} ใบ)</button>` : ''}` : ''}
+      </div>
+      ${owners.length || c.tx.length ? `<details class="c100-more"><summary>ผู้เบิกและประวัติของสมุด 100 บาท</summary>
+        ${owners.length ? `<div class="table-scroll"><table><thead><tr><th>เจ้าของ</th><th>จำนวน</th><th>ช่วงเบอร์</th></tr></thead><tbody>${owners.map(o=>`<tr><td>${escapeHtml(o.owner)}</td><td>${o.n}</td><td>${o.ranges.map(rangeLabel).join(', ')}</td></tr>`).join('')}</tbody></table></div>` : ''}
+        ${c.tx.length ? `<div class="table-scroll"><table><thead><tr><th>เวลา</th><th>รายการ</th><th>เบอร์</th><th>ผู้เบิก</th><th>หมายเหตุ</th></tr></thead><tbody>${c.tx.slice(0,40).map(t=>`<tr><td style="white-space:nowrap;">${fmtDate(t.timestamp)}</td><td>${escapeHtml(t.actionType)}</td><td>${(t.ranges&&t.ranges.length)||t.rangeFrom!=null ? txRangeLabel(t) : '—'}</td><td>${t.newOwner?escapeHtml(t.newOwner):'<span style="color:var(--ink-faint)">—</span>'}</td><td>${t.count?`${t.count} ใบ `:''}${escapeHtml(t.note||'')}${t.actor?` <span style="color:var(--ink-faint);font-size:11px;">โดย ${escapeHtml(t.actor)}</span>`:''}</td></tr>`).join('')}</tbody></table></div>${c.tx.length>40?`<div class="vp-sub">แสดง 40 รายการล่าสุด จากทั้งหมด ${c.tx.length}</div>`:''}` : ''}
+      </details>` : ''}
+    </div>
+  </div>`;
+}
+function c100PlanDays(plan){
+  if(!plan.startDate) return 0;
+  const a = localDate(plan.startDate), b = plan.endDate ? localDate(plan.endDate) : a;
+  return Math.max(1, Math.round((b-a)/86400000)+1);
+}
+
+/* ---- เบิก ---- */
+function renderClaimC100Modal(plan){
+  const n = c100Counts();
+  return `
+  <div class="overlay" data-act="overlay"><div class="modal" data-act="stop">
+    <h3>เบิกคูปอง 100 บาท</h3>
+    ${renderEmployeePicker('claim100', state.claim100Manual)}
+    <div class="field"><label>จำนวนที่จะเบิก (ใบ)</label><input type="number" id="f-c100-count" min="1" max="${n.free}" placeholder="เช่น 3"></div>
+    <div class="modal-note">เหลือให้เบิก ${n.free} ใบ · ระบบมอบเบอร์ที่ว่างต่ำสุดให้อัตโนมัติ (เบอร์เรียงตามวันที่ใช้ได้)</div>
+    ${state.modalError ? `<div class="modal-error">${escapeHtml(state.modalError)}</div>` : ''}
+    <div class="modal-actions"><button class="btn btn-ghost" data-act="closeModal">ยกเลิก</button><button class="btn btn-claim" data-act="submitClaimC100">เบิก</button></div>
+  </div></div>`;
+}
+async function claimC100(employee, count){
+  employee = (employee||'').trim(); count = parseInt(count,10);
+  const plan = currentPlan(), c = state.c100;
+  if(!plan.team){ state.modalError='กรุณากำหนดทีมที่รับผิดชอบแผนงานนี้ก่อน'; render(); return; }
+  if(!employee){ state.modalError='กรุณาเลือกหรือกรอกชื่อพนักงาน'; render(); return; }
+  if(!count || count<1){ state.modalError='จำนวนที่เบิกต้องมากกว่า 0'; render(); return; }
+  const free = c.coupons.filter(x=>!x.owner && !x.destroyed).map(x=>x.no).sort((a,b)=>a-b);
+  if(!free.length){ state.modalError='คูปอง 100 บาทถูกเบิกหมดแล้ว'; render(); return; }
+  const actual = Math.min(count, free.length), blocks = compressRanges(free.slice(0, actual));
+  for(const r of blocks){
+    // .is('owner', null): if someone else claimed these numbers a moment ago, nothing is overwritten
+    const { data, error } = await sb.from('coupons100').update({owner:employee}).eq('plan_id', plan.id).gte('no', r[0]).lte('no', r[1]).is('owner', null).select('no');
+    if(error){ console.error(error); state.modalError='บันทึกไม่สำเร็จ: '+error.message; render(); return; }
+    if(data && data.length !== (r[1]-r[0]+1)){ await loadC100(); state.modalError='มีคนเบิกเบอร์เหล่านี้ไปก่อนหน้านี้ ระบบโหลดข้อมูลล่าสุดแล้ว กดเบิกอีกครั้ง'; render(); return; }
+    const { error: e2 } = await sb.from('tx100').insert({plan_id:plan.id, action_type:'เบิก', range_from:r[0], range_to:r[1], count:r[1]-r[0]+1, previous_owner:null, new_owner:employee, note:''});
+    if(e2) console.error(e2);
+  }
+  await loadC100(); closeModal();
+  const label = blocks.map(rangeLabel).join(', ');
+  showToast(actual<count ? `เบิกให้ ${employee} ได้เพียง ${label} (${actual} ใบ) เพราะคูปอง 100 บาทไม่พอ` : `${employee} เบิกคูปอง 100 บาท ${label} เรียบร้อย`);
+}
+
+/* ---- อัปโหลดเลขจาก nest (แอดมิน) ---- */
+const C100_SYN = {code:['voucherno','vouchercode','voucher','code','เลขคูปอง','หมายเลขคูปอง'], amount:['valueamount','value','amount','มูลค่า'],
+  from:['effectivedate','startdate','วันเริ่มใช้'], fromT:['effectivetime','starttime'], valid:['expiredate','expirationdate','expirydate','expire','วันหมดอายุ'],
+  validT:['expiretime','expirationtime','expirytime'], store:['storecode','branchcode','รหัสสาขา'], run:['runningno','running','ลำดับ']};
+async function handleC100Files(files){
+  const plan = currentPlan();
+  state.c100Import = {status:'reading', names:files.map(f=>f.name)}; state.modalError=''; render();
+  try{
+    const norm = k=>String(k).trim().toLowerCase().replace(/[\s_\-\.]/g,'');
+    const rows = [], names = [], bad = [];
+    for(const file of files){
+      try{
+        const wb = XLSX.read(await file.arrayBuffer(), {type:'array', cellDates:true});
+        const json = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {defval:'', raw:true});
+        if(!json.length){ bad.push(file.name); continue; }
+        const K = {}; Object.keys(C100_SYN).forEach(f=>{ K[f] = Object.keys(json[0]).find(k=>C100_SYN[f].includes(norm(k))); });
+        if(!K.code){ bad.push(file.name); continue; }
+        const g = (r,f)=> K[f] ? r[K[f]] : '';
+        json.forEach((r,i)=>{ const code = String(g(r,'code')).replace(/\s/g,''); if(!code) return;
+          rows.push({code, run:parseInt(g(r,'run'),10)||(i+1), store:String(g(r,'store')).trim().toUpperCase(), amount:Number(g(r,'amount'))||0,
+            from:V100.parseDate(g(r,'from')), fromT:V100.parseTime(g(r,'fromT')), valid:V100.parseDate(g(r,'valid')), validT:V100.parseTime(g(r,'validT')), file:file.name}); });
+        names.push(file.name);
+      }catch(e){ console.error(e); bad.push(file.name); }
+    }
+    if(!rows.length) throw new Error(bad.length ? `อ่านไม่ได้: ${bad.join(', ')} · ต้องเป็นไฟล์ที่โหลดจาก nest (มีคอลัมน์ Voucher No.)` : 'ไม่พบเลขคูปองในไฟล์');
+    // เบอร์เรียงตามวันที่ใช้ได้ (วันแรกก่อน) ในวันเดียวกันเรียงตาม Running No.
+    rows.forEach((r,i)=>r._i=i);
+    rows.sort((a,b)=> String(a.valid||a.from||'9999').localeCompare(String(b.valid||b.from||'9999')) || a.run-b.run || a._i-b._i);
+    const imp = {status:'ready', names, rows, bad, checks:[]};
+    const nums = rows.map(r=>r.code), dup = nums.length-new Set(nums).size, badFmt = nums.filter(v=>!/^\d{16}$/.test(v)).length;
+    imp.checks.push(dup ? {s:'n',t:`เลขคูปองซ้ำกันในไฟล์ ${dup} เลข (อัปโหลดไฟล์เดิมซ้ำหรือเปล่า)`} : {s:'y',t:`เลขคูปองไม่ซ้ำกัน ${nums.length} เลข`});
+    imp.checks.push(badFmt ? {s:'n',t:`มีเลขที่ไม่ใช่ตัวเลข 16 หลัก ${badFmt} เลข`} : {s:'y',t:'เลขคูปองเป็นตัวเลข 16 หลักครบทุกใบ'});
+    const stores = [...new Set(rows.map(r=>r.store).filter(Boolean))], code = (plan.branchCode||'').trim().toUpperCase();
+    if(stores.length>1) imp.checks.push({s:'n',t:`ไฟล์มีหลายสาขา: ${stores.join(', ')}`});
+    else if(code && stores[0] && stores[0]!==code) imp.checks.push({s:'n',t:`รหัสสาขาในไฟล์ ${stores[0]} ไม่ตรงกับแผนงานนี้ (${code})`});
+    else if(stores[0]) imp.checks.push({s:'y',t:`รหัสสาขาตรงกัน (${stores[0]})`});
+    const notHundred = rows.filter(r=>r.amount!==100).length;
+    imp.checks.push(notHundred ? {s:'n',t:`มี ${notHundred} ใบที่มูลค่าไม่ใช่ 100 บาท (อาจเป็นไฟล์คูปอง 20 บาท)`} : {s:'y',t:'มูลค่าทุกใบ 100 บาท'});
+    // วันที่ใช้ได้ เทียบกับวันจัดงาน
+    const dayKeys = [...new Set(rows.map(r=>r.valid||r.from||''))];
+    const planDays = c100PlanDays(plan);
+    if(dayKeys.includes('')) imp.checks.push({s:'w',t:'มีใบที่ไม่มีวันที่ในไฟล์ จะพิมพ์เป็นไม่ระบุวัน'});
+    const existingKeys = new Set(state.c100.coupons.map(x=>x.valid_to||x.valid_from||''));
+    const totalDays = new Set([...dayKeys, ...existingKeys]).size;
+    if(planDays && totalDays!==planDays) imp.checks.push({s:'w',t:`งานนี้ ${planDays} วัน แต่รวมกับของเดิมมี ${totalDays} วัน`});
+    else if(planDays) imp.checks.push({s:'y',t:`ครบ ${planDays} วันตามจำนวนวันจัดงาน`});
+    if(plan.startDate && plan.endDate){
+      const out = rows.filter(r=>{ const d=r.valid||r.from; return d && (d<plan.startDate || d>plan.endDate); }).length;
+      if(out) imp.checks.push({s:'w',t:`${out} ใบมีวันที่ใช้ได้นอกช่วงวันงาน (${fmtDateShort(plan.startDate)} – ${fmtDateShort(plan.endDate)})`});
+    }
+    // ซ้ำกับของเดิมในแผนนี้ / แผนอื่น / สมุด 20 บาท
+    const have = new Set(state.c100.coupons.map(x=>x.voucher));
+    const here = nums.filter(v=>have.has(v)).length;
+    if(here) imp.checks.push({s:'n',t:`${here} เลขในไฟล์มีอยู่ในสมุด 100 บาทของแผนนี้แล้ว`});
+    const clash = new Map();
+    for(let i=0;i<nums.length;i+=150){
+      const part = nums.slice(i,i+150);
+      const a = await sb.from('coupons100').select('plan_id,voucher').in('voucher', part);
+      if(a.error) throw a.error;
+      (a.data||[]).filter(d=>d.plan_id!==plan.id).forEach(d=>clash.set('c100:'+d.plan_id,(clash.get('c100:'+d.plan_id)||0)+1));
+      const b = await sb.from('coupons').select('plan_id,voucher').in('voucher', part);
+      if(!b.error) (b.data||[]).forEach(d=>clash.set('c20:'+d.plan_id,(clash.get('c20:'+d.plan_id)||0)+1));
+    }
+    if(clash.size) imp.checks.push({s:'n',t:'เลขซ้ำกับแผนอื่น: '+[...clash].map(([k,n])=>{ const [kind,id]=k.split(':'); const nm=(state.plans.find(p=>p.id===id)||{}).name||id; return `${nm} (${kind==='c100'?'สมุด 100':'สมุด 20'} ${n} เลข)`; }).join(', ')});
+    if(bad.length) imp.checks.push({s:'w',t:`ข้ามไฟล์ที่อ่านไม่ได้: ${bad.join(', ')}`});
+    const base = state.c100.coupons.length ? Math.max(...state.c100.coupons.map(x=>x.no)) : 0;
+    imp.base = base; imp.final = rows.map((r,i)=>({...r, no:base+1+i}));
+    imp.days = [...new Set(imp.final.map(r=>r.valid||r.from||''))].map(k=>{ const L=imp.final.filter(r=>(r.valid||r.from||'')===k); return {k, n:L.length, from:L[0].no, to:L[L.length-1].no}; });
+    imp.checks.push({s:'y',t:`ใส่เป็นเบอร์ #${base+1}–#${base+rows.length}${base?' ต่อจากเดิม':''}`});
+    state.c100Import = imp;
+  }catch(err){ console.error(err); state.c100Import=null; state.modalError=err.message||String(err); }
+  render();
+}
+function renderUploadC100Modal(plan){
+  const imp = state.c100Import, mark = {y:'✓', w:'!', n:'✕'}, have = state.c100.coupons.length;
+  return `
+  <div class="overlay" data-act="overlay"><div class="modal wide" data-act="stop">
+    <h3>ใส่เลขคูปอง 100 บาทจาก nest</h3>
+    <div class="modal-note">แผนงาน "${escapeHtml(plan.name)}" (${escapeHtml(plan.branchCode||'-')}) · เลือกไฟล์ VC…xlsx ของคูปอง 100 บาท <b>วันละ 1 ไฟล์</b> เลือกหลายไฟล์พร้อมกันได้ ระบบเรียงเบอร์ตามวันที่ใช้ได้${have?` · ตอนนี้มีอยู่แล้ว ${have} ใบ เลขใหม่จะต่อท้ายเบอร์เดิม`:''}</div>
+    <div class="file-drop" style="margin-top:12px;">ไฟล์เลขคูปอง 100 บาทจาก nest (.xlsx)<br><input type="file" id="f-c100-file" accept=".xlsx,.xls,.csv" multiple></div>
+    ${imp && imp.status==='reading' ? `<div class="print-status">กำลังอ่านไฟล์ ${escapeHtml(imp.names.join(', '))}…</div>` : ''}
+    ${imp && imp.status!=='reading' ? `
+      <div class="import-summary" style="margin-top:12px;">
+        <div><b>${imp.rows.length} ใบ</b>${escapeHtml(imp.names.join(', '))}</div>
+        ${imp.days.map(d=>`<div><b>${escapeHtml(d.k?fmtDateShort(d.k):'ไม่ระบุวัน')}</b>${d.n} ใบ · #${d.from}–${d.to}</div>`).join('')}
+      </div>
+      <div class="check-list">${imp.checks.map(c=>`<div><span class="${c.s}">${mark[c.s]}</span><span>${escapeHtml(c.t)}</span></div>`).join('')}</div>` : ''}
+    ${state.modalError ? `<div class="modal-error">${escapeHtml(state.modalError)}</div>` : ''}
+    <div class="modal-actions"><button class="btn btn-ghost" data-act="closeModal">ยกเลิก</button><button class="btn btn-claim" data-act="submitUploadC100" ${!imp || imp.status!=='ready' || imp.checks.some(c=>c.s==='n') ? 'disabled' : ''}>${imp && imp.status==='saving' ? 'กำลังบันทึก…' : 'บันทึกเลขคูปอง 100 บาท'}</button></div>
+  </div></div>`;
+}
+async function confirmC100Import(){
+  const plan = currentPlan(), imp = state.c100Import;
+  if(!imp || imp.status!=='ready') return;
+  if(imp.checks.some(c=>c.s==='n')){ state.modalError='แก้รายการสีแดงก่อน หรือเลือกไฟล์ที่ถูกต้อง'; render(); return; }
+  if(!(await planStillExists(plan))){ state.c100Import=null; state.modalError=PLAN_GONE_MSG; render(); return; }
+  imp.status='saving'; render();
+  try{
+    const rows = imp.final.map(r=>({plan_id:plan.id, no:r.no, voucher:r.code, owner:null, destroyed:false, amount:100,
+      valid_from:r.from||null, valid_to:r.valid||null, valid_from_t:r.fromT||null, valid_to_t:r.validT||null}));
+    for(let i=0;i<rows.length;i+=500){ const {error}=await sb.from('coupons100').insert(rows.slice(i,i+500)); if(error) throw error; }
+    await sb.from('tx100').insert({plan_id:plan.id, action_type:'ใส่เลขคูปอง', range_from:rows[0].no, range_to:rows[rows.length-1].no, count:rows.length, previous_owner:null, new_owner:null, note:imp.names.join(', ')});
+    state.c100Import = null;
+    await loadC100(); closeModal();
+    showToast(`ใส่เลขคูปอง 100 บาท ${rows.length} ใบ เบอร์ #${rows[0].no}–#${rows[rows.length-1].no} แล้ว`);
+  }catch(err){
+    console.error(err); imp.status='ready';
+    state.modalError = 'บันทึกไม่สำเร็จ: '+(err.message||err)+(/relation|coupons100|schema cache/i.test(err.message||'')?' — '+C100_HINT:'');
+    render();
+  }
+}
+async function removeC100(){
+  if(!isAdmin()) return;
+  const plan = currentPlan(), n = c100Counts(); if(!n.total) return;
+  if(!confirm(`ถอนเลขคูปอง 100 บาท ${n.total} ใบออกจากแผน "${plan.name}"?\n\n${n.claimed?`มี ${n.claimed} ใบที่เบิกไปแล้ว ชื่อผู้เบิกจะหายไปด้วย\n`:''}ลบเฉพาะสมุด 100 บาท ไม่กระทบคูปอง 20 บาท ประวัติเก่ายังอยู่\nเลขที่ถอนแล้วนำไปใช้กับแผนอื่นได้`)) return;
+  const { error } = await sb.from('coupons100').delete().eq('plan_id', plan.id);
+  if(error){ console.error(error); showToast('ถอนเลขไม่สำเร็จ: '+(error.message||error)); return; }
+  await sb.from('tx100').insert({plan_id:plan.id, action_type:'ใส่เลขคูปอง', count:0, previous_owner:null, new_owner:null, note:`ถอนเลขคูปอง 100 บาท ${n.total} ใบออก`});
+  await reloadC100(); showToast(`ถอนเลขคูปอง 100 บาท ${n.total} ใบออกจากแผนแล้ว`);
+}
+
+/* ---- พิมพ์ (แบบจาก CJ Voucher Studio) ---- */
+function c100Items(scope, from, to){
+  return state.c100.coupons.filter(c=>!c.destroyed && (scope!=='range' || (c.no>=from && c.no<=to))).sort((a,b)=>a.no-b.no);
+}
+function c100Data(row){
+  const s = c100Settings(), plan = currentPlan(), t = v=>v?` ${v} น.`:'';
+  const fT = row.valid_from_t||s.fromT, tT = row.valid_to_t||s.toT;
+  return {brand:'CJ', logo:'', lines:String(s.title||'').split('\n'), amt:'100', store:plan.branchCode||'', storeName:plan.name, prov:plan.province||'', member:!!s.member,
+    fromTxt:V100.shortDate(row.valid_from)+t(fT), toTxt:V100.shortDate(row.valid_to)+t(tT), toD:V100.shortDate(row.valid_to), toT:tT?tT+' น.':'',
+    terms:String(s.terms||'').split('\n').map(x=>x.trim()).filter(Boolean), code:row.voucher, run:String(row.no).padStart(4,'0')};
+}
+function c100Sample(){
+  const first = state.c100.coupons.slice().sort((a,b)=>a.no-b.no)[0], plan = currentPlan();
+  return first || {no:1, voucher:'2600000000000000', valid_from:plan.startDate||'', valid_to:plan.endDate||plan.startDate||''};
+}
+function renderPrintC100Modal(plan){
+  const s = c100Settings(), n = c100Counts();
+  const count = s.scope==='range' ? c100Items('range', parseInt(s.from,10)||0, parseInt(s.to,10)||0).length : c100Items('all').length;
+  const sheets = Math.ceil(count/(s.per||1));
+  return `
+  <div class="overlay" data-act="overlay"><div class="modal wide" data-act="stop">
+    <h3>พิมพ์คูปอง 100 บาท ${escapeHtml(plan.name)}</h3>
+    <div class="field"><label>เลือกแบบคูปอง</label>
+      <div class="c100-skins">${V100.SKINS.map(k=>`<button type="button" class="c100-skin" data-act="c100Skin" data-skin="${k.id}" aria-pressed="${s.skin===k.id}"><span class="c100-mini" data-c100-mini="${k.id}"></span><span class="c100-skin-name">${escapeHtml(k.name)}</span></button>`).join('')}</div>
+    </div>
+    <div class="field"><label>ตัวอย่างใบที่จะพิมพ์</label><div class="c100-mini c100-big" data-c100-mini="__sel"></div></div>
+    <div class="field"><label>พิมพ์ชุดไหน</label>
+      <div class="seg-row">
+        <button type="button" class="seg-opt" data-act="c100Scope" data-scope="all" aria-pressed="${s.scope==='all'}">ทั้งแผนงาน<small>${n.total} ใบ ทุกวัน</small></button>
+        <button type="button" class="seg-opt" data-act="c100Scope" data-scope="range" aria-pressed="${s.scope==='range'}">ระบุช่วงเบอร์<small>เช่น พิมพ์เฉพาะบางวัน</small></button>
+      </div>
+    </div>
+    ${s.scope==='range' ? `<div class="field-row"><div class="field"><label>จากเบอร์</label><input type="number" id="f-c100-from" min="1" value="${escapeHtml(s.from)}"></div><div class="field"><label>ถึงเบอร์</label><input type="number" id="f-c100-to" min="1" value="${escapeHtml(s.to)}"></div></div>` : ''}
+    <div class="field"><label>จัดหน้า</label>
+      <div class="seg-row">
+        <button type="button" class="seg-opt" data-act="c100Per" data-per="1" aria-pressed="${s.per===1}">1 ใบต่อหน้า A4<small>ตามแบบ Voucher Studio</small></button>
+        <button type="button" class="seg-opt" data-act="c100Per" data-per="2" aria-pressed="${s.per===2}">2 ใบต่อหน้า A4<small>ประหยัดกระดาษครึ่งหนึ่ง</small></button>
+      </div>
+    </div>
+    <details class="c100-set"><summary>ตั้งค่าบนคูปอง (หัวคูปอง เวลา เงื่อนไข)</summary>
+      <div class="field"><label>หัวคูปอง (ไม่เกิน 2 บรรทัด)</label><textarea data-c100="title" rows="2">${escapeHtml(s.title)}</textarea></div>
+      <div class="field-row"><div class="field"><label>เวลาเริ่มใช้</label><input type="time" data-c100="fromT" value="${escapeHtml(s.fromT)}"></div><div class="field"><label>เวลาหมดอายุ</label><input type="time" data-c100="toT" value="${escapeHtml(s.toT)}"></div></div>
+      <label class="chk"><input type="checkbox" data-c100="member" ${s.member?'checked':''}> ใช้ได้เฉพาะสมาชิก</label>
+      <div class="field"><label>เงื่อนไขการใช้คูปอง (บรรทัดละ 1 ข้อ)</label><textarea data-c100="terms" rows="7" style="font-size:12px;">${escapeHtml(s.terms)}</textarea></div>
+    </details>
+    <div class="modal-note" id="c100-note">${count} ใบ · ${sheets} แผ่น A4 · คูปองขนาด A5 แนวนอน ตัดตามเส้นมุม · สั่งพิมพ์ขนาด 100% (Actual size) · ก่อนให้ไฟล์ ระบบสแกนอ่านบาร์โค้ดทุกใบเทียบกับเลขจาก nest</div>
+    <div class="print-status" id="c100-status" role="status"></div>
+    <div class="print-progress" hidden><i id="c100-bar"></i></div>
+    ${state.modalError ? `<div class="modal-error">${escapeHtml(state.modalError)}</div>` : ''}
+    <div class="modal-actions"><button class="btn btn-ghost" data-act="closeModal">ยกเลิก</button><button class="btn btn-print" data-act="submitPrintC100" ${!count?'disabled':''}>สแกนตรวจ + ดาวน์โหลด PDF</button></div>
+  </div></div>`;
+}
+// วาดตัวอย่างคูปอง (DOM ขนาด 1050px ย่อด้วย transform) ลงช่อง .c100-mini
+function mountC100Previews(){
+  if(state.modal!=='printC100') return;
+  const s = c100Settings(), d = c100Data(c100Sample());
+  document.querySelectorAll('[data-c100-mini]').forEach(host=>{
+    const id = host.dataset.c100Mini==='__sel' ? s.skin : host.dataset.c100Mini;
+    const sk = V100.SKINS.find(k=>k.id===id) || V100.SKINS[0];
+    host.innerHTML = `<div class="cv">${V100.coupon(d, sk)}</div>`;
+    const cv = host.firstChild; cv.style.transform = `scale(${host.clientWidth/1050})`; V100.fitAll(cv);
+  });
+}
+function setC100Status(msg, pct){
+  const el = document.getElementById('c100-status'); if(el) el.textContent = msg;
+  const bar = document.getElementById('c100-bar'); if(bar){ bar.parentElement.hidden = pct==null; if(pct!=null) bar.style.width = Math.round(pct*100)+'%'; }
+}
+let c100Reader = null;
+function c100Decode(value){
+  const b = V100.bars(value), px = 3, quiet = 60, h = 60, w = b.width*px + quiet*2;
+  const lum = new Uint8ClampedArray(w*h).fill(255);
+  for(const [x0,bw] of b.rects){ for(let xx=quiet+x0*px; xx<quiet+(x0+bw)*px; xx++){ for(let y=0;y<h;y++) lum[y*w+xx]=0; } }
+  if(!c100Reader){
+    c100Reader = new ZXing.MultiFormatReader();
+    const hints = new Map(); hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.CODE_128]); hints.set(ZXing.DecodeHintType.TRY_HARDER,true);
+    c100Reader.setHints(hints);
+  }
+  try{ return c100Reader.decodeWithState(new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(new ZXing.RGBLuminanceSource(lum,w,h)))).getText(); }catch(e){ return null; }
+}
+async function c100Background(d, sk){
+  const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-99999px;top:0;background:#fff';
+  host.innerHTML = `<div class="cv">${V100.coupon(d, sk, {bgOnly:true})}</div>`; document.body.appendChild(host);
+  try{ V100.fitAll(host); return await html2canvas(host.firstChild, {scale:2.4, backgroundColor:'#ffffff', useCORS:true, logging:false}); }
+  finally{ host.remove(); }
+}
+async function printC100(){
+  const plan = currentPlan(), s = c100Settings();
+  const from = parseInt(s.from,10), to = parseInt(s.to,10);
+  if(s.scope==='range' && (!from || !to || from>to)){ state.modalError='ใส่ช่วงเบอร์ให้ถูกต้อง'; render(); return; }
+  const items = c100Items(s.scope, from, to);
+  if(!items.length){ state.modalError='ไม่มีคูปอง 100 บาทในช่วงนี้ให้พิมพ์'; render(); return; }
+  if(typeof ZXing==='undefined' || typeof html2canvas==='undefined' || !window.jspdf){ state.modalError='โหลดเครื่องมือสร้าง PDF ไม่สำเร็จ ลองรีเฟรชหน้า'; render(); return; }
+  const btn = document.querySelector('[data-act="submitPrintC100"]'); if(btn) btn.disabled = true;
+  state.modalError = '';
+  const failed = [];
+  for(let i=0;i<items.length;i++){
+    if(c100Decode(items[i].voucher)!==items[i].voucher) failed.push(items[i].no);
+    if(i%25===0){ setC100Status(`กำลังสแกนตรวจบาร์โค้ด ${i}/${items.length}`, i/items.length*0.2); await new Promise(r=>setTimeout(r)); }
+  }
+  if(failed.length){ setC100Status(`สแกนไม่ผ่าน ${failed.length} ใบ (เบอร์ ${failed.slice(0,5).join(', ')}) ยังไม่ออก PDF`, null); if(btn) btn.disabled=false; return; }
+  try{
+    try{ await Promise.all(['500 14px Prompt','600 14px Prompt','400 14px Prompt','800 40px Kanit','700 20px Kanit'].map(f=>document.fonts.load(f,'ก฿0A'))); await document.fonts.ready; }catch(e){}
+    const {jsPDF} = window.jspdf, doc = new jsPDF({unit:'mm', format:'a4', compress:true});
+    const sk = V100.SKINS.find(k=>k.id===s.skin) || V100.SKINS[0];
+    const W=190, H=W*742/1050, x0=10, k=W/1050, per=s.per===2?2:1, cache={};
+    const top = per===2 ? (297-2*H)/2 : (297-H)/2;
+    for(let i=0;i<items.length;i++){
+      const row = items[i], d = c100Data(row), slot = i%per, y0 = top + slot*H;
+      if(slot===0 && i>0) doc.addPage();
+      setC100Status(`กำลังสร้างใบที่ ${i+1} / ${items.length}`, 0.2+0.75*(i+1)/items.length); await new Promise(r=>setTimeout(r));
+      const key = [d.amt,d.fromTxt,d.toTxt].join('|');
+      if(!cache[key]){ const cv = await c100Background(d, sk); cache[key] = {url:cv.toDataURL('image/jpeg',0.92), alias:'bg'+Object.keys(cache).length}; }
+      doc.addImage(cache[key].url, 'JPEG', x0, y0, W, H, cache[key].alias, 'FAST');
+      doc.setDrawColor(120); doc.setLineWidth(0.2);
+      const corners = per===1 ? [[x0,y0,-1,-1],[x0+W,y0,1,-1],[x0,y0+H,-1,1],[x0+W,y0+H,1,1]]
+        : (slot===0 ? [[x0,y0,-1,-1],[x0+W,y0,1,-1]] : [[x0,y0+H,-1,1],[x0+W,y0+H,1,1]]);
+      corners.forEach(([cx,cy,sx,sy])=>{ doc.line(cx+sx*1.5,cy,cx+sx*5.5,cy); doc.line(cx,cy+sy*1.5,cx,cy+sy*5.5); });
+      if(per===2 && slot===0){ doc.setLineDashPattern([1.5,1.5],0); doc.line(x0-5, y0+H, x0+W+5, y0+H); doc.setLineDashPattern([],0); }
+      const b = V100.bars(d.code), bx=x0+V100.BC.x*k, by=y0+V100.BC.y*k, bw=V100.BC.w*k, bh=V100.BC.h*k, mod=bw/b.width;
+      doc.setFillColor(43,33,24); b.rects.forEach(r=>doc.rect(bx+r[0]*mod, by, r[1]*mod, bh, 'F'));
+      doc.setTextColor(43,33,24); doc.setFont('helvetica','bold'); doc.setFontSize(11.5);
+      doc.text(d.code, x0+V100.STUB_CX*k, y0+366*k, {align:'center', charSpace:0.3});
+      doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(110,110,117);
+      doc.text('No. '+d.run, x0+V100.STUB_CX*k, y0+390*k, {align:'center'});
+    }
+    const days = c100DayRows().length;
+    doc.save(`คูปอง100บาท_${plan.name}_${items.length}ใบ${s.scope==='range'?`_เบอร์${from}-${to}`:`_${days}วัน`}.pdf`.replace(/[\/:*?"<>|]/g,'-'));
+    await sb.from('tx100').insert({plan_id:plan.id, action_type:'พิมพ์', ranges:compressRanges(items.map(r=>r.no)), count:items.length, previous_owner:null, new_owner:null, note:`แบบ ${sk.name} · ${per} ใบ/หน้า`});
+    await loadC100(); closeModal();
+    showToast(`ดาวน์โหลด PDF แล้ว ${items.length} ใบ — สแกนตรวจบาร์โค้ดผ่านทุกใบ`);
+  }catch(err){
+    console.error(err); setC100Status('สร้าง PDF ไม่สำเร็จ: '+(err.message||err), null); if(btn) btn.disabled=false;
+  }
+}
+
 /* ============ Bootstrap ============ */
 /* ============ Auth: login with employee code ============ */
 // Accounts are Supabase Auth users whose e-mail is "<employee code>@<AUTH_DOMAIN>" (no mail is ever sent).
@@ -424,8 +1054,8 @@ const adminSecret = (code, pin) => 'cjx-admin-' + code + '-' + pin;
 const PIN_RE = /^\d{4}$/;
 const normCode = v => String(v||'').trim().toLowerCase().replace(/\s+/g,'');
 const isAdmin = () => !!(state.auth && state.auth.role==='admin' && !state.auth.must_change);
-const ADMIN_MODALS = new Set(['newPlan','transfer','returnCoupons','destroyCoupons','extend','editPlan','settingsTypes','importEmployees','uploadVouchers']);
-const ADMIN_ACTS = new Set(['archive','deletePlan','cleanupOldPlans','resetPlans','editTeam','submitAssignTeam','syncEmployeesNow','goUsers','exportAllPlans','changePw','submitChangePw','releaseClash','removeVouchers']);
+const ADMIN_MODALS = new Set(['newPlan','transfer','returnCoupons','destroyCoupons','extend','editPlan','settingsTypes','importEmployees','uploadVouchers','uploadC100']);
+const ADMIN_ACTS = new Set(['archive','deletePlan','cleanupOldPlans','resetPlans','editTeam','submitAssignTeam','syncEmployeesNow','goUsers','exportAllPlans','changePw','submitChangePw','releaseClash','removeVouchers','uploadC100','removeC100']);
 const SETUP_MISSING_MSG = 'ระบบล็อกอินยังไม่ถูกติดตั้งในฐานข้อมูล ให้แอดมินรันไฟล์ supabase-auth-1-setup.sql ใน Supabase ก่อน';
 
 function resetAppState(){
@@ -626,9 +1256,12 @@ async function fetchAllCoupons(){
 async function openPlan(id){
   state.currentPlanId = id; state.view='plan'; state.planTab='grid'; state.editingTeam=false; state.teamManual=false;
   state.planData = {coupons:[], transactions:[]};
+  state.c100 = {coupons:[], tx:[], ready:true, loaded:false, planId:id}; state.c100Import = null;
   render();
   await refreshCurrentPlan();
   render();
+  await loadC100();
+  if(state.currentPlanId===id) render();
 }
 // Supabase returns at most 1000 rows per request no matter what .range() asks for, so read big result sets page by page.
 async function fetchPaged(table, cols, planId, orderCol, asc){
@@ -1839,6 +2472,7 @@ function render(){
   `;
   attachHandlers();
   drawCouponCanvases();
+  mountC100Previews();
 }
 async function drawCouponCanvases(){
   const plan = state.currentPlanId ? currentPlan() : null;
@@ -1897,6 +2531,7 @@ function renderHelp(){
       <div class="help-step"><div class="num">4</div><div><h4>ขอคูปองเพิ่ม (แอดมิน)</h4><p>ถ้าคูปองในแผนงานหมดแต่ยังแจกไม่พอ กดปุ่ม "ขอคูปองเพิ่ม" ใส่จำนวนที่ต้องการ ระบบจะขยายเลขต่อให้อัตโนมัติ</p></div></div>
       <div class="help-step"><div class="num destroy">5</div><div><h4>ทำลายคูปอง (แอดมิน · วันสุดท้ายของงานเท่านั้น)</h4><p>เมื่อถึงวันสุดท้ายของงานและมีคูปองเหลือ ต้องกด "ทำลายคูปองที่เหลือทั้งหมด" ระบบจะรวมคูปองที่เหลือทุกช่วงมาทำลายในครั้งเดียว <b>ต้องถ่ายรูปตอนทำลายแนบเป็นหลักฐานเสมอ</b> ห้ามมีคูปองเหลือค้างในระบบหลังจบงาน ปุ่มนี้จะกดไม่ได้ถ้ายังไม่ถึงวันสุดท้าย</p></div></div>
       <div class="help-step"><div class="num">6</div><div><h4>ดูประวัติ / ส่งออกข้อมูล</h4><p>แท็บ "ประวัติธุรกรรม" ในแต่ละแผนงานจะเก็บทุกการเบิก โอน คืน ขยาย ทำลาย ไว้ตรวจสอบย้อนหลังได้ กดปุ่ม "ส่งออก Excel" เพื่อดาวน์โหลดไปส่งหัวหน้างานได้ทันที</p></div></div>
+      <div class="help-step"><div class="num">100</div><div><h4>คูปอง 100 บาท (แจกตามวันงานแฟร์)</h4><p>ในหน้าแผนงานมีกรอบ "คูปอง 100 บาท" แยกจากคูปอง 20 บาท มีปุ่ม "เบิกคูปอง 100 บาท" และ "พิมพ์คูปอง 100 บาท" ของตัวเอง แอดมินอัปโหลดไฟล์ VC จาก nest วันละ 1 ไฟล์ (เลือกหลายไฟล์พร้อมกันได้) ระบบเรียงเบอร์ตามวันที่ใช้ได้ ตอนพิมพ์เลือกแบบคูปองได้ 5 แบบ และเลือก 1 หรือ 2 ใบต่อหน้า A4 ก่อนให้ไฟล์ระบบสแกนบาร์โค้ดทุกใบ</p></div></div>
       <div class="help-step"><div class="num">A</div><div><h4>สำหรับแอดมิน: ใส่เลขคูปองจาก nest</h4><p>เปิดแผนงาน กด "อัปโหลดเลขจาก nest" แล้วเลือกไฟล์ VC…xlsx ระบบตรวจรหัสสาขา จำนวน เลขซ้ำ (รวมถึงซ้ำกับแผนงานอื่น) ก่อนให้บันทึก เบอร์ #1, #2 … ในสมุดจะผูกกับ Running No. ในไฟล์ ถ้าแผนงานมีเลขอยู่แล้ว เลือก "เพิ่มต่อจากเดิม" (เลขใหม่ต่อท้ายเบอร์เดิม เช่น 51–100) หรือ "แทนที่ทั้งหมด"</p></div></div>
       <div class="help-step"><div class="num">?</div><div><h4>ทำไมกดปุ่มไม่ได้</h4><p>ถ้าปุ่มเบิก/โอน/คืน กดไม่ได้ แสดงว่าแผนงานนี้ยังไม่ถูกกำหนดทีม ให้แจ้งหัวหน้างานหรือแอดมินกำหนดทีมก่อน ส่วนปุ่มทำลายจะกดได้เฉพาะวันสุดท้ายของงานเท่านั้น</p></div></div>
     </div>
@@ -2058,6 +2693,7 @@ function renderPlan(){
     </div>
     <div class="meta" style="margin-bottom:14px;">เบิกแล้ว ${assignedCount} / ${plan.totalCoupons} ใบ${destroyedCount ? ` · ทำลายแล้ว ${destroyedCount} ใบ` : ''} · เหลือให้เบิก ${remaining} ใบ</div>
     ${renderVoucherPanel(plan, assignedCount, voucherCount)}
+    ${renderC100Panel(plan)}
 
     <div class="tabs">
       <button class="tab ${state.planTab==='grid'?'active':''}" data-act="tab" data-tab="grid">สรุป &amp; กริดเบอร์</button>
@@ -2380,6 +3016,10 @@ function renderModal(){
     </div></div>`;
   }
 
+  if(state.modal==='claimC100') return renderClaimC100Modal(plan);
+  if(state.modal==='uploadC100') return renderUploadC100Modal(plan);
+  if(state.modal==='printC100') return renderPrintC100Modal(plan);
+
   if(state.modal==='settingsTypes'){
     return `
     <div class="overlay" data-act="overlay"><div class="modal" data-act="stop">
@@ -2540,6 +3180,17 @@ function attachHandlers(){
     if(act==='vcMode'){ const imp=state.voucherImport; if(imp&&imp.status==='ready'){ imp.mode=el.dataset.mode; vcApplyMode(imp,currentPlan()); } else state.vcModePref=el.dataset.mode; render(); return; }
     if(act==='removeVouchers'){ removeVouchers(); return; }
     if(act==='releaseClash'){ releaseClash(el.dataset.planId); return; }
+    if(act==='claimC100'){ if(el.disabled) return; state.claim100Manual=false; openModal('claimC100'); return; }
+    if(act==='claim100Manual'){ state.claim100Manual=!state.claim100Manual; render(); return; }
+    if(act==='submitClaimC100'){ claimC100(getEmployeeValue('claim100', state.claim100Manual), document.getElementById('f-c100-count').value); return; }
+    if(act==='uploadC100'){ state.c100Import=null; openModal('uploadC100'); return; }
+    if(act==='submitUploadC100'){ if(!el.disabled) confirmC100Import(); return; }
+    if(act==='removeC100'){ removeC100(); return; }
+    if(act==='printC100'){ if(el.disabled) return; const cs=c100Settings(); cs.scope='all'; cs.from=''; cs.to=''; openModal('printC100'); return; }
+    if(act==='c100Skin'){ c100Settings().skin=el.dataset.skin; c100Save(); render(); return; }
+    if(act==='c100Scope'){ c100Settings().scope=el.dataset.scope; render(); return; }
+    if(act==='c100Per'){ c100Settings().per=parseInt(el.dataset.per,10)===2?2:1; c100Save(); render(); return; }
+    if(act==='submitPrintC100'){ if(!el.disabled) printC100(); return; }
     if(act==='submitVouchers'){ if(!el.disabled) confirmVoucherImport(); return; }
     if(act==='printCoupons'){ if(el.disabled) return; state.printOpts={scope:'all', from:'', to:''}; openModal('printCoupons'); return; }
     if(act==='printScope'){ state.printOpts.scope=el.dataset.scope; render(); return; }
@@ -2569,11 +3220,18 @@ function attachHandlers(){
     if(el.id==='f-import-plans' && el.files[0]){ handleImportPlansFile(el.files[0]); return; }
     if(el.id==='f-import-employees' && el.files[0]){ handleImportEmployeesFile(el.files[0]); return; }
     if(el.id==='f-voucher-file' && el.files[0]){ handleVoucherFile(el.files[0]); return; }
+    if(el.id==='f-c100-file' && el.files.length){ handleC100Files([...el.files]); return; }
     if(el.id==='f-destroy-photo' && el.files[0]){ handleDestroyPhoto(el.files[0]); return; }
   };
   app.oninput = (e) => {
     // keep typed values across the re-renders that option buttons trigger in these modals
     const fieldMap = {'f-print-from':['printOpts','from'], 'f-print-to':['printOpts','to']};
+    if(e.target.dataset && e.target.dataset.c100){ const cs=c100Settings(); cs[e.target.dataset.c100] = e.target.type==='checkbox' ? e.target.checked : e.target.value; c100Save(); mountC100Previews(); return; }
+    if(e.target.id==='f-c100-from' || e.target.id==='f-c100-to'){
+      const cs=c100Settings(); cs[e.target.id==='f-c100-from'?'from':'to']=e.target.value;
+      const n=c100Items('range', parseInt(cs.from,10)||0, parseInt(cs.to,10)||0).length; const b=document.querySelector('[data-act="submitPrintC100"]'); if(b) b.disabled=!n;
+      const nn=document.getElementById('c100-note'); if(nn) nn.textContent=nn.textContent.replace(/^\d+ ใบ · \d+ แผ่น A4/, `${n} ใบ · ${Math.ceil(n/(cs.per||1))} แผ่น A4`); return;
+    }
     const fm = fieldMap[e.target.id];
     if(fm){ state[fm[0]][fm[1]]=e.target.value; const b=document.querySelector('[data-act="submitPrint"]'); const n=printableItems('range', parseInt(state.printOpts.from,10)||0, parseInt(state.printOpts.to,10)||0).length; if(b) b.disabled=!n; const nn=document.getElementById('print-note'); if(nn) nn.textContent=nn.textContent.replace(/^\d+ ใบ · \d+ แผ่น A4/, `${n} ใบ · ${Math.ceil(n/10)} แผ่น A4`); return; }
     const el = e.target.closest('[data-act]'); if(!el) return;
