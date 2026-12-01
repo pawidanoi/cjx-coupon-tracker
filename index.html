@@ -282,7 +282,8 @@
   }
 
   /* ---- คูปอง 100 บาท (สมุดแยกเล่ม) ---- */
-  .c100-panel{ border-left:8px solid var(--brand-red); }
+  .c100-panel{ border-left:8px solid var(--brand-red); scroll-margin-top:12px; }
+  .btn-c100{ border-color:var(--brand-red); color:var(--brand-red); }
   .c100-days{ display:flex; flex-wrap:wrap; gap:6px; }
   .c100-tools{ margin-top:2px; }
   .c100-more{ border-top:2px dashed var(--line); padding-top:10px; }
@@ -2662,6 +2663,7 @@ function renderPlan(){
       <div class="toolbar">
         <button class="btn btn-claim" data-act="claim" ${!plan.team?'disabled':''}>เบิกคูปอง</button>
         <button class="btn btn-print" data-act="printCoupons" ${!voucherCount?'disabled title="ยังไม่มีเลขคูปองจริง รอแอดมินอัปโหลดไฟล์จาก nest"':''}>พิมพ์คูปอง</button>
+        <button class="btn btn-c100" data-act="goC100">คูปอง 100 บาท ↓</button>
         ${isAdmin() ? `<button class="btn btn-transfer" data-act="transfer" ${!plan.team?'disabled':''}>โอน / สลับ</button>
         <button class="btn btn-return" data-act="returnCoupons" ${!plan.team?'disabled':''}>คืนคูปอง</button>
         <button class="btn btn-extend" data-act="extend">ขอคูปองเพิ่ม</button>
@@ -3180,6 +3182,7 @@ function attachHandlers(){
     if(act==='vcMode'){ const imp=state.voucherImport; if(imp&&imp.status==='ready'){ imp.mode=el.dataset.mode; vcApplyMode(imp,currentPlan()); } else state.vcModePref=el.dataset.mode; render(); return; }
     if(act==='removeVouchers'){ removeVouchers(); return; }
     if(act==='releaseClash'){ releaseClash(el.dataset.planId); return; }
+    if(act==='goC100'){ const el2=document.querySelector('.c100-panel'); if(el2) el2.scrollIntoView({behavior:'smooth', block:'start'}); return; }
     if(act==='claimC100'){ if(el.disabled) return; state.claim100Manual=false; openModal('claimC100'); return; }
     if(act==='claim100Manual'){ state.claim100Manual=!state.claim100Manual; render(); return; }
     if(act==='submitClaimC100'){ claimC100(getEmployeeValue('claim100', state.claim100Manual), document.getElementById('f-c100-count').value); return; }
